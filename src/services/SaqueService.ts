@@ -28,6 +28,8 @@ export class SaqueService {
 
   private static readonly MAX_SUGESTOES = 3;
   private static readonly MAX_PASSOS    = 200;
+  private static readonly TAXA_PERCENTUAL = 0.03;
+  private static readonly TAXA_MAXIMA_EM_CENTAVOS = 1000;
 
   constructor(
     private readonly inventario: IInventario,
@@ -42,36 +44,51 @@ export class SaqueService {
    * com base no estado atual do inventário.
    */
   realizarSaque(conta: IConta, valorEmCentavos: number): ResultadoSaque {
-    const validacao = this.validar(conta, valorEmCentavos);
+    if (valorEmCentavos <= 0) {
+      return { sucesso: false, mensagem: "O valor do saque deve ser positivo." };
+    }
+
+    const taxaEmCentavos = Math.min(
+      Math.round(valorEmCentavos * SaqueService.TAXA_PERCENTUAL),
+      SaqueService.TAXA_MAXIMA_EM_CENTAVOS
+    );
+    const valorLiquidoEmCentavos = valorEmCentavos - taxaEmCentavos;
+    const validacao = this.validar(conta, valorEmCentavos, valorLiquidoEmCentavos);
     if (validacao) return validacao;
 
     const estrategia = this.seletorEstrategia.selecionar(this.inventario);
-    const resultado  = estrategia.compor(valorEmCentavos, this.inventario);
+    const resultado  = estrategia.compor(valorLiquidoEmCentavos, this.inventario);
 
     if (!resultado.sucesso || !resultado.composicao) {
-      return this.retornarImpossivelComSugestoes(conta, valorEmCentavos, estrategia);
+      return this.retornarImpossivelComSugestoes(conta, valorLiquidoEmCentavos, estrategia);
     }
 
     this.inventario.debitar(resultado.composicao);
     conta.debitar(valorEmCentavos);
 
     const cedulas        = this.montarDetalhamento(resultado.composicao);
-    const valorFormatado = Formatador.brl(valorEmCentavos);
+    const valorFormatado = Formatador.brl(valorLiquidoEmCentavos);
+    const valorDebitadoFormatado = Formatador.brl(valorEmCentavos);
+    const taxaFormatada  = Formatador.brl(taxaEmCentavos);
 
     this.gestor.notificarTodos(
-      `[SAQUE] Conta "${conta.id}" sacou ${valorFormatado}. ` +
+      `[SAQUE] Conta "${conta.id}" recebeu ${valorFormatado}; ` +
+      `débito de ${valorDebitadoFormatado}, incluindo taxa de ${taxaFormatada}. ` +
       `Cédulas: ${cedulas.map(c => `${c.quantidade}x ${c.descricao}`).join(", ")}`
     );
     this.repoMovimentacoes.registrar(
       conta.id,
       "SAQUE_REALIZADO",
       valorEmCentavos,
-      `Saque de ${valorFormatado}. Cédulas: ${cedulas.map(c => `${c.quantidade}x ${c.descricao}`).join(", ")}`
+      `Valor entregue: ${valorFormatado}; débito total: ${valorDebitadoFormatado}, ` +
+      `incluindo taxa de ${taxaFormatada}. ` +
+      `Cédulas: ${cedulas.map(c => `${c.quantidade}x ${c.descricao}`).join(", ")}`
     );
 
     return {
       sucesso: true,
-      mensagem: `Saque de ${valorFormatado} realizado com sucesso!`,
+      mensagem: `Saque de ${valorFormatado} realizado! ` +
+        `Valor debitado: ${valorDebitadoFormatado} (taxa: ${taxaFormatada}).`,
       cedulas,
     };
   }
@@ -79,22 +96,23 @@ export class SaqueService {
   // ─── Validações ───────────────────────────────────────────────────────────
 
   /** Executa todas as validações de pré-condição. Retorna um ResultadoSaque de erro ou null. */
-  private validar(conta: IConta, valorEmCentavos: number): ResultadoSaque | null {
-    if (valorEmCentavos <= 0) {
-      return { sucesso: false, mensagem: "O valor do saque deve ser positivo." };
-    }
-
-    if (conta.saldoEmCentavos < valorEmCentavos) {
-      const msg = `Saldo insuficiente. Saldo: ${Formatador.brl(conta.saldoEmCentavos)} | Solicitado: ${Formatador.brl(valorEmCentavos)}.`;
+  private validar(
+    conta: IConta,
+    valorDebitadoEmCentavos: number,
+    valorEntregueEmCentavos: number
+  ): ResultadoSaque | null {
+    if (conta.saldoEmCentavos < valorDebitadoEmCentavos) {
+      const msg = `Saldo insuficiente. Saldo: ${Formatador.brl(conta.saldoEmCentavos)} | ` +
+        `Solicitado: ${Formatador.brl(valorDebitadoEmCentavos)}.`;
       this.gestor.notificarTodos(`[SAQUE NEGADO] Conta "${conta.id}" - ${msg}`);
-      this.repoMovimentacoes.registrar(conta.id, "SAQUE_NEGADO", valorEmCentavos, msg);
+      this.repoMovimentacoes.registrar(conta.id, "SAQUE_NEGADO", valorDebitadoEmCentavos, msg);
       return { sucesso: false, mensagem: msg };
     }
 
-    if (this.inventario.consultarValorTotal() < valorEmCentavos) {
-      const msg = `Caixa sem fundos suficientes para o saque de ${Formatador.brl(valorEmCentavos)}.`;
+    if (this.inventario.consultarValorTotal() < valorEntregueEmCentavos) {
+      const msg = `Caixa sem fundos suficientes para entregar ${Formatador.brl(valorEntregueEmCentavos)}.`;
       this.gestor.notificarTodos(`[SAQUE NEGADO] Conta "${conta.id}" - ${msg}`);
-      this.repoMovimentacoes.registrar(conta.id, "SAQUE_NEGADO", valorEmCentavos, msg);
+      this.repoMovimentacoes.registrar(conta.id, "SAQUE_NEGADO", valorDebitadoEmCentavos, msg);
       return { sucesso: false, mensagem: msg };
     }
 

@@ -240,6 +240,12 @@ http://localhost:3000
 
 > Todos os valores monetários são trafegados em **centavos** (inteiros) para evitar problemas de ponto flutuante.
 
+### Regra da taxa de saque
+
+- É aplicada uma taxa de **3% sobre o valor solicitado**, arredondada para centavos e limitada a **R$ 10,00**.
+- O caixa entrega o valor solicitado menos a taxa, mas a conta é debitada pelo **valor total solicitado**, incluindo a taxa.
+- Exemplo: em um saque solicitado de **R$ 1.000,00**, a taxa é **R$ 10,00**, o caixa entrega **R$ 990,00** e a conta é debitada em **R$ 1.000,00**.
+
 ---
 
 ## 👤 Contas de Teste
